@@ -42,3 +42,38 @@ Important variables:
 - `OPEN_BROWSER`: set `0` for hosted/container use.
 - `MAX_TASKS`: max concurrent download jobs.
 - `APP_TOKEN`: optional protection for `POST /api/download` when used behind a private proxy.
+- `YTDLP_COOKIES_FILE`: optional path to a Netscape-format cookies file for yt-dlp.
+
+## Render YouTube Bot Check
+
+If Render shows an error like:
+
+```text
+Sign in to confirm you're not a bot.
+Use --cookies-from-browser or --cookies for authentication.
+```
+
+YouTube is blocking the cloud server IP. This is common on hosted services and is separate from the app code.
+
+The app supports a server-side cookies file:
+
+1. Export YouTube cookies from your browser in Netscape cookies.txt format.
+2. In the Render dashboard, open your service.
+3. Go to **Environment**.
+4. Add a **Secret File** containing the cookies text.
+5. Set this environment variable to that file path:
+
+```text
+YTDLP_COOKIES_FILE=/etc/secrets/youtube-cookies.txt
+```
+
+Also make sure these production variables are set:
+
+```text
+HOST=0.0.0.0
+OPEN_BROWSER=0
+DEFAULT_OUTPUT_DIR=/data/downloads
+MAX_TASKS=1
+```
+
+Never commit `cookies.txt` to GitHub. Treat it like a password. If downloads still fail after adding cookies, refresh the exported cookies and redeploy/restart the service.

@@ -13,7 +13,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 
 ROOT = Path(__file__).resolve().parent
@@ -23,6 +23,7 @@ PORT = int(os.environ.get("PORT", "8765"))
 OPEN_BROWSER = os.environ.get("OPEN_BROWSER", "1").lower() not in {"0", "false", "no"}
 APP_TOKEN = os.environ.get("APP_TOKEN", "").strip()
 MAX_TASKS = int(os.environ.get("MAX_TASKS", "2"))
+YTDLP_COOKIES_FILE = os.environ.get("YTDLP_COOKIES_FILE", "").strip()
 TASKS: dict[str, dict[str, Any]] = {}
 TASK_LOCK = threading.Lock()
 TASK_SEMAPHORE = threading.Semaphore(MAX_TASKS)
@@ -58,6 +59,31 @@ def is_authorized(headers: Any) -> bool:
     if not APP_TOKEN:
         return True
     return headers.get("X-App-Token", "") == APP_TOKEN
+
+
+def get_default_output_dir() -> str:
+    return str(DEFAULT_OUTPUT.resolve())
+
+
+def render_index() -> str:
+    return INDEX_HTML.replace("__DEFAULT_OUTPUT_DIR__", get_default_output_dir())
+
+
+def list_mp3_files() -> list[dict[str, Any]]:
+    output_dir = DEFAULT_OUTPUT.resolve()
+    if not output_dir.exists():
+        return []
+    files = []
+    for mp3 in sorted(output_dir.glob("*.mp3"), key=lambda item: item.stat().st_mtime, reverse=True):
+        stat = mp3.stat()
+        files.append(
+            {
+                "name": mp3.name,
+                "size": stat.st_size,
+                "url": f"/files/{quote(mp3.name)}",
+            }
+        )
+    return files
 
 
 def copy_mp3s_to_sd(task_id: str, source_dir: Path, sd_dir: Path) -> int:
@@ -219,6 +245,13 @@ def run_download(task_id: str, payload: dict[str, Any]) -> None:
                 }
             ],
         }
+        if YTDLP_COOKIES_FILE:
+            cookie_path = Path(YTDLP_COOKIES_FILE)
+            if cookie_path.exists():
+                options["cookiefile"] = str(cookie_path)
+                task_log(task_id, f"Using yt-dlp cookies file: {cookie_path}")
+            else:
+                task_log(task_id, f"Warning: cookies file not found: {cookie_path}")
 
         task_log(task_id, "Starting download...")
         with yt_dlp.YoutubeDL(options) as downloader:
@@ -436,7 +469,7 @@ INDEX_HTML = r"""<!doctype html>
     <header>
       <div>
         <h1>Local MP3 Downloader</h1>
-        <p class="subtitle">Paste a video or playlist URL and save clean MP3 files into your PC Downloads folder.</p>
+        <p class="subtitle">Paste a video or playlist URL and save clean MP3 files into your configured downloads folder.</p>
       </div>
     </header>
 
@@ -450,8 +483,8 @@ INDEX_HTML = r"""<!doctype html>
 
           <label>
             Output folder
-            <input id="output_dir" name="output_dir" value="C:\Users\ameym\Downloads">
-            <span class="hint">This is your normal Windows Downloads folder.</span>
+            <input id="output_dir" name="output_dir" value="__DEFAULT_OUTPUT_DIR__">
+            <span class="hint">On Render, keep this as /data/downloads.</span>
           </label>
 
           <label>
@@ -482,6 +515,7 @@ INDEX_HTML = r"""<!doctype html>
         <span id="state" class="pill">Idle</span>
         <div class="meter"><div id="bar" class="bar"></div></div>
         <div id="current" class="hint">Waiting for a URL.</div>
+        <div id="files" class="hint"></div>
         <pre id="log"></pre>
       </aside>
     </div>
@@ -505,7 +539,30 @@ INDEX_HTML = r"""<!doctype html>
       if (["done", "failed"].includes(task.status)) {
         start.disabled = false;
         clearInterval(timer);
+        refreshFiles();
       }
+    }
+
+    async function refreshFiles() {
+      const response = await fetch("/api/files");
+      if (!response.ok) return;
+      const data = await response.json();
+      files.innerHTML = "";
+      if (!data.files || data.files.length === 0) return;
+      const title = document.createElement("div");
+      title.textContent = "Ready files";
+      title.style.fontWeight = "750";
+      title.style.marginBottom = "8px";
+      files.appendChild(title);
+      data.files.slice(0, 8).forEach((file) => {
+        const link = document.createElement("a");
+        link.href = file.url;
+        link.textContent = file.name;
+        link.style.display = "block";
+        link.style.margin = "6px 0";
+        link.style.color = "#0f766e";
+        files.appendChild(link);
+      });
     }
 
     async function poll(taskId) {
@@ -538,6 +595,7 @@ INDEX_HTML = r"""<!doctype html>
       timer = setInterval(() => poll(data.task_id), 1000);
       poll(data.task_id);
     });
+    refreshFiles();
   </script>
 </body>
 </html>"""
@@ -564,7 +622,27 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/":
-            self.respond(200, INDEX_HTML.encode("utf-8"), "text/html; charset=utf-8")
+            self.respond(200, render_index().encode("utf-8"), "text/html; charset=utf-8")
+            return
+
+        if parsed.path == "/api/files":
+            self.respond(200, json.dumps({"files": list_mp3_files()}).encode("utf-8"), "application/json")
+            return
+
+        if parsed.path.startswith("/files/"):
+            filename = unquote(parsed.path.removeprefix("/files/"))
+            output_dir = DEFAULT_OUTPUT.resolve()
+            file_path = (output_dir / filename).resolve()
+            if output_dir not in file_path.parents or file_path.suffix.lower() != ".mp3" or not file_path.exists():
+                self.respond(404, b"Not found", "text/plain")
+                return
+            body = file_path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(file_path.name)}")
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         if parsed.path.startswith("/api/task/"):

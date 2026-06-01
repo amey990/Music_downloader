@@ -50,6 +50,7 @@ Useful variables:
 - `OPEN_BROWSER`: set `0` for server/container use.
 - `MAX_TASKS`: defaults to `2`.
 - `APP_TOKEN`: optional `X-App-Token` requirement for private hosted use.
+- `YTDLP_COOKIES_FILE`: optional cookies file path for hosted environments where YouTube asks for sign-in verification.
 
 ## Deployment
 
