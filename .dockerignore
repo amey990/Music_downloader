@@ -1,0 +1,9 @@
+.git
+.vercel
+.venv
+__pycache__
+downloads
+*.mp3
+*.log
+server.out.log
+server.err.log

@@ -1,0 +1,2 @@
+yt-dlp>=2026.5.22
+imageio-ffmpeg>=0.6.0

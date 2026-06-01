@@ -1,0 +1,8 @@
+downloads/
+*.mp3
+__pycache__/
+.venv/
+*.log
+.env
+.vercel/
+.pytest_cache/
